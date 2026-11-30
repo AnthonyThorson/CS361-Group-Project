@@ -1,0 +1,395 @@
+// PB-09
+
+from __future__ import annotations
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Optional
+
+ERR_NOT_LOGGED_IN = "must be logged in"
+ERR_COURSE_NOT_FOUND = "course not found"
+ERR_NOT_ASSOCIATED = "not associated with this course"
+MSG_NOTHING_TO_SHOW = "no meeting times or office hours"
+
+@dataclass(frozen=True)
+class Course:
+    id: int
+    code: str
+    title: str
+
+@dataclass(frozen=True)
+class StaffMember:
+    id: int
+    name: str
+    role: str
+    email: str
+
+@dataclass(frozen=True)
+class MeetingTime:
+    day: str
+    start: str
+    end: str
+    location: str = ""
+
+@dataclass(frozen=True)
+class OfficeHourSlot:
+    start: datetime
+    end: datetime
+    location: str = ""
+    cancelled: bool = False
+
+@dataclass
+class ScheduleResult:
+    ok: bool
+    error: Optional[str] = None
+    message: Optional[str] = None
+    course_header: Optional[dict] = None
+    meeting_times: list = field(default_factory=list)
+    staff_schedule: list = field(default_factory=list)
+
+def is_slot_available(slot: OfficeHourSlot, now: datetime) -> bool:
+    return (not slot.cancelled) and slot.end > now
+
+def get_course_staff_schedule(user, course_id, db, now: Optional[datetime] = None) -> ScheduleResult:
+    // Mirror of the LLD pseudocode. `db` supplies the four read queries
+    if now is None:
+        now = datetime.now()
+
+    if user is None or not user.is_logged_in:
+        return ScheduleResult(ok=False, error=ERR_NOT_LOGGED_IN)
+
+    course = db.get_course_by_id(course_id)
+    if course is None:
+        return ScheduleResult(ok=False, error=ERR_COURSE_NOT_FOUND)
+
+    if not (user.is_enrolled(course_id) or user.is_staff(course_id)):
+        return ScheduleResult(ok=False, error=ERR_NOT_ASSOCIATED)
+
+    meeting_times = db.get_meeting_times_by_course(course_id)
+    staff_list = db.get_staff_by_course(course_id)
+
+    staff_schedule = []
+    for member in staff_list:
+        slots = db.get_office_hours_by_staff_and_course(member.id, course_id)
+        staff_schedule.append({
+            "name": member.name,
+            "role": member.role,
+            "email": member.email,
+            "office_hours": [
+                {
+                    "start": s.start,
+                    "end": s.end,
+                    "location": s.location,
+                    "available": is_slot_available(s, now),
+                }
+                for s in slots
+            ],
+        })
+
+    if not meeting_times and not staff_schedule:
+        return ScheduleResult(ok=True, message=MSG_NOTHING_TO_SHOW)
+
+    return ScheduleResult(
+        ok=True,
+        course_header={"code": course.code, "title": course.title},
+        meeting_times=list(meeting_times),
+        staff_schedule=staff_schedule,
+    )
+
+
+
+// PB-11
+
+import sqlite3
+from collections import namedtuple
+from datetime import datetime
+import pytest
+
+User = namedtuple("User", ["ID", "role"])
+
+def is_authorized_staff(user):
+    return user is not None and str(getattr(user, "role", "")).lower() == "staff"
+
+
+def fetch_staff_upcoming_reservations(db, staff_id, from_datetime):
+    cur = db.execute(
+        """
+        SELECT r.dateTime      AS dateTime,
+               s.name          AS name,
+               s.email         AS email,
+               c.courseCode    AS courseCode,
+               c.courseName    AS courseName
+        FROM Reservation r
+        JOIN OfficeHours o ON r.officeHoursID = o.ID
+        JOIN Student s     ON r.studentID = s.ID
+        JOIN Course c      ON o.courseID = c.ID
+        WHERE o.staffID = ?
+          AND r.dateTime >= ?
+          AND r.status = 'Confirmed'
+        ORDER BY r.dateTime ASC
+        """,
+        (staff_id, from_datetime.isoformat(sep=" ")),
+    )
+    cols = [d[0] for d in cur.description]
+    return [dict(zip(cols, row)) for row in cur.fetchall()]
+
+def format_date_time(value):
+    dt = datetime.fromisoformat(value) if isinstance(value, str) else value
+    return dt.strftime("%b %d, %Y %I:%M %p")
+
+def render_reservations_list(reservations, display):
+    if not reservations:
+        display("no upcoming office hours reservations")
+        return
+    display("upcoming office hours reservations:")
+    for r in reservations:
+        display("Time: " + format_date_time(r["dateTime"]))
+        display("Student: " + r["name"])
+        display("Email: " + r["email"])
+        display("Course: " + r["courseCode"] + " - " + r["courseName"])
+
+def handle_view_upcoming_reservations(current_user, db, display, now_fn=datetime.now):
+    if not is_authorized_staff(current_user):
+        display("access denied")
+        return
+    current_time = now_fn()
+    reservations = fetch_staff_upcoming_reservations(db, current_user.ID, current_time)
+    render_reservations_list(reservations, display)
+
+NOW = datetime(2026, 12, 1, 12, 0, 0)
+
+SCHEMA = """
+CREATE TABLE Student     (ID INTEGER PRIMARY KEY, name TEXT, email TEXT);
+CREATE TABLE Course      (ID INTEGER PRIMARY KEY, courseCode TEXT, courseName TEXT);
+CREATE TABLE OfficeHours (ID INTEGER PRIMARY KEY, staffID INTEGER, courseID INTEGER);
+CREATE TABLE Reservation (ID INTEGER PRIMARY KEY, officeHoursID INTEGER,
+                          studentID INTEGER, dateTime TEXT, status TEXT);
+"""
+
+@pytest.fixture
+def db():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(SCHEMA)
+    conn.executemany("INSERT INTO Student VALUES (?,?,?)", [
+        (1, "Alice Adams", "alice@uni.edu"),
+        (2, "Bob Brown", "bob@uni.edu"),
+        (3, "Cara Chen", "cara@uni.edu"),
+    ])
+    conn.executemany("INSERT INTO Course VALUES (?,?,?)", [
+        (10, "CS101", "Intro to CS"),
+        (20, "CS201", "Data Structures"),
+    ])
+    # staff 100 -> CS101 (OH 1) and CS201 (OH 2); staff 200 -> CS101 (OH 3); staff 300 -> no OH
+    conn.executemany("INSERT INTO OfficeHours VALUES (?,?,?)", [
+        (1, 100, 10), (2, 100, 20), (3, 200, 10),
+    ])
+    conn.commit()
+    yield conn
+    conn.close()
+
+def add_res(db, rid, oh, student, dt, status="Confirmed"):
+    db.execute("INSERT INTO Reservation VALUES (?,?,?,?,?)",
+               (rid, oh, student, dt, status))
+    db.commit()
+
+def make_display():
+    lines = []
+    return lines, lines.append
+
+class TestIsAuthorizedStaff:
+    @pytest.mark.parametrize("role", ["staff", "Staff", "STAFF"])
+    def test_staff_role_is_authorized(self, role):
+        assert is_authorized_staff(User(1, role)) is True
+
+    @pytest.mark.parametrize("role", ["student", "admin", "", None, "staffer"])
+    def test_non_staff_roles_rejected(self, role):
+        assert is_authorized_staff(User(1, role)) is False
+
+    def test_none_user_rejected(self):
+        assert is_authorized_staff(None) is False
+
+    def test_user_without_role_attribute_rejected(self):
+        class NoRole:
+            ID = 5
+        assert is_authorized_staff(NoRole()) is False
+
+class TestFetchStaffUpcomingReservations:
+    def test_returns_only_reservations_for_given_staff(self, db):
+        add_res(db, 1, 1, 1, "2026-12-02 10:00:00")   # staff 100
+        add_res(db, 2, 3, 2, "2026-12-02 11:00:00")   # staff 200
+        result = fetch_staff_upcoming_reservations(db, 100, NOW)
+        assert [r["name"] for r in result] == ["Alice Adams"]
+
+    def test_returns_required_fields(self, db):
+        add_res(db, 1, 1, 1, "2026-12-02 10:00:00")
+        (row,) = fetch_staff_upcoming_reservations(db, 100, NOW)
+        assert row == {
+            "dateTime": "2026-12-02 10:00:00",
+            "name": "Alice Adams",
+            "email": "alice@uni.edu",
+            "courseCode": "CS101",
+            "courseName": "Intro to CS",
+        }
+
+    def test_excludes_past_reservations(self, db):
+        add_res(db, 1, 1, 1, "2026-11-30 10:00:00")
+        add_res(db, 2, 1, 2, "2026-12-02 10:00:00")
+        result = fetch_staff_upcoming_reservations(db, 100, NOW)
+        assert [r["name"] for r in result] == ["Bob Brown"]
+
+    def test_includes_reservation_exactly_at_from_datetime(self, db):
+        add_res(db, 1, 1, 1, "2026-12-01 12:00:00")
+        assert len(fetch_staff_upcoming_reservations(db, 100, NOW)) == 1
+
+    def test_excludes_reservation_one_second_before_from_datetime(self, db):
+        add_res(db, 1, 1, 1, "2026-12-01 11:59:59")
+        assert fetch_staff_upcoming_reservations(db, 100, NOW) == []
+
+    @pytest.mark.parametrize("status", ["Cancelled", "Pending", "Completed", "confirmed "])
+    def test_only_confirmed_reservations_returned(self, db, status):
+        add_res(db, 1, 1, 1, "2026-12-02 10:00:00", status=status)
+        assert fetch_staff_upcoming_reservations(db, 100, NOW) == []
+
+    def test_ordered_chronologically_ascending(self, db):
+        add_res(db, 1, 1, 1, "2026-12-05 09:00:00")
+        add_res(db, 2, 2, 2, "2026-12-02 09:00:00")
+        add_res(db, 3, 1, 3, "2026-12-03 09:00:00")
+        times = [r["dateTime"] for r in fetch_staff_upcoming_reservations(db, 100, NOW)]
+        assert times == sorted(times)
+        assert len(times) == 3
+
+    def test_spans_multiple_courses_for_same_staff(self, db):
+        add_res(db, 1, 1, 1, "2026-12-02 10:00:00")   # CS101
+        add_res(db, 2, 2, 2, "2026-12-03 10:00:00")   # CS201
+        codes = [r["courseCode"] for r in fetch_staff_upcoming_reservations(db, 100, NOW)]
+        assert codes == ["CS101", "CS201"]
+
+    def test_staff_with_no_office_hours_returns_empty(self, db):
+        add_res(db, 1, 1, 1, "2026-12-02 10:00:00")
+        assert fetch_staff_upcoming_reservations(db, 300, NOW) == []
+
+    def test_staff_with_office_hours_but_no_reservations_returns_empty(self, db):
+        assert fetch_staff_upcoming_reservations(db, 100, NOW) == []
+
+    def test_unknown_staff_id_returns_empty(self, db):
+        add_res(db, 1, 1, 1, "2026-12-02 10:00:00")
+        assert fetch_staff_upcoming_reservations(db, 99999, NOW) == []
+
+    def test_multiple_students_same_slot_all_returned(self, db):
+        add_res(db, 1, 1, 1, "2026-12-02 10:00:00")
+        add_res(db, 2, 1, 2, "2026-12-02 10:00:00")
+        assert len(fetch_staff_upcoming_reservations(db, 100, NOW)) == 2
+
+    def test_is_read_only(self, db):
+        add_res(db, 1, 1, 1, "2026-12-02 10:00:00")
+        before = db.execute("SELECT * FROM Reservation").fetchall()
+        fetch_staff_upcoming_reservations(db, 100, NOW)
+        assert db.execute("SELECT * FROM Reservation").fetchall() == before
+
+SAMPLE = [
+    {"dateTime": "2026-12-02 10:00:00", "name": "Alice Adams",
+     "email": "alice@uni.edu", "courseCode": "CS101", "courseName": "Intro to CS"},
+    {"dateTime": "2026-12-03 14:30:00", "name": "Bob Brown",
+     "email": "bob@uni.edu", "courseCode": "CS201", "courseName": "Data Structures"},
+]
+
+class TestRenderReservationsList:
+    def test_empty_list_shows_empty_state_only(self):
+        lines, display = make_display()
+        render_reservations_list([], display)
+        assert lines == ["no upcoming office hours reservations"]
+
+    def test_none_treated_as_empty(self):
+        lines, display = make_display()
+        render_reservations_list(None, display)
+        assert lines == ["no upcoming office hours reservations"]
+
+    def test_shows_header_before_reservations(self):
+        lines, display = make_display()
+        render_reservations_list(SAMPLE[:1], display)
+        assert lines[0] == "upcoming office hours reservations:"
+
+    def test_single_reservation_displays_all_fields(self):
+        lines, display = make_display()
+        render_reservations_list(SAMPLE[:1], display)
+        assert lines[1:] == [
+            "Time: Dec 02, 2026 10:00 AM",
+            "Student: Alice Adams",
+            "Email: alice@uni.edu",
+            "Course: CS101 - Intro to CS",
+        ]
+
+    def test_multiple_reservations_preserve_input_order(self):
+        lines, display = make_display()
+        render_reservations_list(SAMPLE, display)
+        students = [l for l in lines if l.startswith("Student:")]
+        assert students == ["Student: Alice Adams", "Student: Bob Brown"]
+        assert len(lines) == 1 + 4 * 2
+
+    def test_does_not_show_empty_message_when_data_present(self):
+        lines, display = make_display()
+        render_reservations_list(SAMPLE, display)
+        assert "no upcoming office hours reservations" not in lines
+
+    def test_does_not_mutate_input(self):
+        import copy
+        original = copy.deepcopy(SAMPLE)
+        render_reservations_list(SAMPLE, lambda _: None)
+        assert SAMPLE == original
+
+class SpyDB:
+    """Fails the test if any query is attempted."""
+    def execute(self, *a, **k):
+        raise AssertionError("DB must not be queried for unauthorized users")
+
+class TestHandleViewUpcomingReservations:
+    @pytest.mark.parametrize("user", [None, User(1, "student"), User(1, "admin"), User(1, None)])
+    def test_unauthorized_user_gets_access_denied_and_no_query(self, user):
+        lines, display = make_display()
+        handle_view_upcoming_reservations(user, SpyDB(), display, now_fn=lambda: NOW)
+        assert lines == ["access denied"]
+
+    def test_authorized_staff_sees_own_reservations(self, db):
+        add_res(db, 1, 1, 1, "2026-12-02 10:00:00")
+        add_res(db, 2, 3, 2, "2026-12-02 11:00:00")   # other staff's
+        lines, display = make_display()
+        handle_view_upcoming_reservations(User(100, "staff"), db, display, now_fn=lambda: NOW)
+        assert "Student: Alice Adams" in lines
+        assert "Student: Bob Brown" not in lines
+        assert "access denied" not in lines
+
+    def test_authorized_staff_with_no_reservations_sees_empty_state(self, db):
+        lines, display = make_display()
+        handle_view_upcoming_reservations(User(100, "staff"), db, display, now_fn=lambda: NOW)
+        assert lines == ["no upcoming office hours reservations"]
+
+    def test_staff_with_no_office_hours_sees_empty_state(self, db):
+        add_res(db, 1, 1, 1, "2026-12-02 10:00:00")
+        lines, display = make_display()
+        handle_view_upcoming_reservations(User(300, "staff"), db, display, now_fn=lambda: NOW)
+        assert lines == ["no upcoming office hours reservations"]
+
+    def test_uses_current_time_as_cutoff(self, db):
+        add_res(db, 1, 1, 1, "2026-12-01 09:00:00")   # before NOW
+        add_res(db, 2, 1, 2, "2026-12-01 15:00:00")   # after NOW
+        lines, display = make_display()
+        handle_view_upcoming_reservations(User(100, "staff"), db, display, now_fn=lambda: NOW)
+        assert "Student: Bob Brown" in lines
+        assert "Student: Alice Adams" not in lines
+
+    def test_passes_current_user_id_to_fetch(self, monkeypatch):
+        calls = []
+
+        def fake_fetch(db, staff_id, from_dt):
+            calls.append((staff_id, from_dt))
+            return []
+
+        monkeypatch.setitem(globals(), "fetch_staff_upcoming_reservations", fake_fetch)
+        lines, display = make_display()
+        handle_view_upcoming_reservations(User(100, "staff"), object(), display, now_fn=lambda: NOW)
+        assert calls == [(100, NOW)]
+
+    def test_cancelled_reservations_never_displayed_end_to_end(self, db):
+        add_res(db, 1, 1, 1, "2026-12-02 10:00:00", status="Cancelled")
+        lines, display = make_display()
+        handle_view_upcoming_reservations(User(100, "staff"), db, display, now_fn=lambda: NOW)
+        assert lines == ["no upcoming office hours reservations"]
