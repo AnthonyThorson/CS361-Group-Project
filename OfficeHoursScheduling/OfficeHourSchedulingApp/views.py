@@ -13,15 +13,6 @@ from django.utils import timezone
 from django.views import View
 
 from . import services
-from .forms import AvailabilityFormSet, CourseForm
-from .models import Course, OfficeHour, StaffAssignment
-from .roles import INSTRUCTOR, TA, is_administrator
-from django.http import HttpResponseForbidden
-from django.shortcuts import get_object_or_404, redirect, render
-from django.utils.crypto import get_random_string
-from django.views import View
-
-from . import services
 from .forms import (
     AvailabilityFormSet,
     CourseForm,
@@ -29,19 +20,11 @@ from .forms import (
     EditAccountForm,
     ROLE_TO_GROUP_NAME,
 )
-from .models import Course, StaffAssignment
-from .roles import is_administrator
+from .models import Course, OfficeHour, StaffAssignment
+from .roles import INSTRUCTOR, TA, is_administrator
 
 logger = logging.getLogger(__name__)
 POSITIONS = (("instructor", "Instructor", StaffAssignment.Role.INSTRUCTOR), ("ta1", "TA 1", StaffAssignment.Role.TA), ("ta2", "TA 2", StaffAssignment.Role.TA))
-
-
-def _generate_unique_username(user_model, email):
-    base_username = (email.split("@", 1)[0] or "staff")[:120]
-    candidate = base_username
-    while user_model.objects.filter(username=candidate).exists():
-        candidate = f"{base_username}_{get_random_string(6)}"
-    return candidate
 
 
 @login_required
@@ -58,9 +41,7 @@ def create_staff_account(request):
             group = form.cleaned_data["role"]
 
             with transaction.atomic():
-                username = _generate_unique_username(user_model, email)
                 account = user_model.objects.create_user(
-                    username=username,
                     first_name=name,
                     email=email,
                     password=None,
@@ -71,7 +52,7 @@ def create_staff_account(request):
                 account.groups.add(group)
 
             messages.success(request, f"Staff account created for {name}.")
-            return redirect("create_staff_account")
+            return redirect("courses:create_staff_account")
 
         for field_errors in form.errors.values():
             for error in field_errors:
@@ -84,7 +65,6 @@ def create_staff_account(request):
 
 @login_required
 def delete_account(request, user_id):
-def edit_account(request, user_id):
     if not request.user.is_superuser:
         return HttpResponseForbidden("Administrator access required.")
 
@@ -93,18 +73,29 @@ def edit_account(request, user_id):
 
     if target_user is None:
         messages.error(request, "Account could not be found.")
-        return redirect("delete_account", user_id=user_id)
+        return redirect("courses:create_staff_account")
 
     if request.method == "POST":
-        username = target_user.username
+        email = target_user.email
         target_user.delete()
-        messages.success(request, f"Account '{username}' has been deleted.")
-        return redirect("delete_account", user_id=user_id)
+        messages.success(request, f"Account '{email}' has been deleted.")
+        return redirect("courses:create_staff_account")
 
     return render(
         request,
-        "staff/delete_account_confirm.html",
+        "staff/delete_account.html",
         {"target_user": target_user},
+    )
+
+
+@login_required
+def edit_account(request, user_id):
+    if not request.user.is_superuser:
+        return HttpResponseForbidden("Administrator access required.")
+
+    user_model = get_user_model()
+    target_user = user_model.objects.filter(pk=user_id).first()
+    if target_user is None:
         messages.error(request, "The selected account could not be found.")
         return render(
             request,
@@ -158,7 +149,7 @@ def edit_account(request, user_id):
                 )
 
             messages.success(request, "Account updated successfully.")
-            return redirect("edit_account", user_id=target_user.pk)
+            return redirect("courses:edit_account", user_id=target_user.pk)
     else:
         form = EditAccountForm(
             initial={

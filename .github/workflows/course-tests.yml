@@ -24,6 +24,13 @@ jobs:
           python manage.py check
           python manage.py makemigrations --check --dry-run
           python manage.py migrate --noinput
-      - name: Run course acceptance tests
+      - name: Run course acceptance and unit tests
+        working-directory: OfficeHoursScheduling
+        run: >-
+          python manage.py test
+          OfficeHourSchedulingApp.tests.test_course_acceptance
+          OfficeHourSchedulingApp.tests.test_course_units
+          --verbosity 2
+      - name: Run the full app test suite
         working-directory: OfficeHoursScheduling
         run: python manage.py test OfficeHourSchedulingApp --verbosity 2

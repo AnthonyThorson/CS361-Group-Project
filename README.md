@@ -15,7 +15,7 @@ python manage.py createsuperuser
 python manage.py runserver
 ```
 
-Open `http://127.0.0.1:8000/courses/` and log in with the superuser's username
+Open `http://127.0.0.1:8000/courses/` and log in with the superuser's email
 and password. Django's standard login is provided at `/login/` until the team's
 account/login stories are implemented. `/admin/` remains available for account
 management.
@@ -33,7 +33,7 @@ group before creating a course. A superuser or an active user in
 `Administrator` can manage courses. `is_staff` alone does not grant this access:
 instructors and TAs may be staff without being administrators. An account must
 be active and in the exact `Instructor` or `TA` group to fill that position.
-No custom user model or duplicate account table is introduced.
+Staff assignments reference the configured `Accounts.AccountUser` model.
 
 ## Course workflows
 
@@ -64,12 +64,11 @@ for the team's future student-assignment workflow. Office-hour/reservation
 models support course deletion and office-hour cancellation; booking and
 reservation-creation UI are outside this story.
 
-The repository's `main` branch contained a project configured for the missing
-`OfficeHourSchedulingApp`; this implementation supplies that app. The existing
-`Tests/` files are draft stories for other features and include undefined
-fixtures (`OfficeHourTestBase`, `Course`) and routes that are not implemented.
-They are preserved. The executable tests for these course stories live in the
-new app and run in GitHub Actions.
+The [high-level design](design/course-management/high-level-design.md) covers the
+course pages and their responsibilities. The [low-level design](design/course-management/low-level-design.md)
+describes the routes, models, validation, and transactions. The
+[acceptance criteria](design/course-management/acceptance-criteria.md)
+map the stories to the executable tests.
 
 ## Verify
 
@@ -78,10 +77,10 @@ From `OfficeHoursScheduling/`:
 ```sh
 python manage.py check
 python manage.py makemigrations --check --dry-run
-python manage.py test OfficeHourSchedulingApp --verbosity 2
+python manage.py test OfficeHourSchedulingApp.tests.test_course_acceptance
+python manage.py test OfficeHourSchedulingApp.tests.test_course_units
 ```
 
-The tests cover successful creation, duplicate/blank/overlength information,
-staff counts/roles/distinctness, availability validation and multiple ranges,
-permissions, CSRF, cancellations, missing courses, account/other-course
-preservation, and rollback when a write or cascade fails.
+The acceptance tests cover the create and delete workflows through HTTP.
+The unit tests exercise validation, roles, and service functions directly.
+Run `python manage.py test OfficeHourSchedulingApp` for the entire app suite.

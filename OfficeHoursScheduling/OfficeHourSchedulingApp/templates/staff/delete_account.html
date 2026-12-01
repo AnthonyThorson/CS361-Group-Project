@@ -15,7 +15,7 @@
     </ul>
   {% endif %}
 
-  <p>Are you sure you want to delete {{ target_user.username }} ({{ target_user.email }})?</p>
+  <p>Are you sure you want to delete {{ target_user.email }}?</p>
 
   <form method="post">
     {% csrf_token %}

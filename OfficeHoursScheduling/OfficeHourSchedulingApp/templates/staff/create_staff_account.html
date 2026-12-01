@@ -21,7 +21,7 @@
     </div>
   {% endif %}
 
-  <form method="post" action="{% url 'create_staff_account' %}">
+  <form method="post" action="{% url 'courses:create_staff_account' %}">
     {% csrf_token %}
     <div>
       <label for="id_name">Name</label>

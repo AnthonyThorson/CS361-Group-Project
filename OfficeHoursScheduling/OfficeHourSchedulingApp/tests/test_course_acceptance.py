@@ -1,28 +1,28 @@
+"""Acceptance scenarios for administrator course creation and deletion."""
+
 from datetime import date, time
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from django.core.exceptions import ValidationError
 from django.db import DatabaseError, IntegrityError
 from django.db.models.signals import post_delete
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from . import services
-from .forms import CourseForm
-from .models import Availability, Course, Enrollment, OfficeHour, Reservation, StaffAssignment
+from .. import services
+from ..models import Availability, Course, Enrollment, OfficeHour, Reservation, StaffAssignment
 
 
 class CourseWorkflowTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         User = get_user_model()
-        cls.admin = User.objects.create_superuser(username="admin", email="admin@example.test", password="test-admin-password")
-        cls.instructor = User.objects.create_user(username="instructor", first_name="Ada", is_staff=True)
-        cls.ta1 = User.objects.create_user(username="ta1", first_name="Grace", is_staff=True)
-        cls.ta2 = User.objects.create_user(username="ta2", first_name="Alan", is_staff=True)
-        cls.student = User.objects.create_user(username="student")
+        cls.admin = User.objects.create_superuser(email="admin@example.test", password="test-admin-password")
+        cls.instructor = User.objects.create_user(email="instructor@example.test", first_name="Ada", is_staff=True)
+        cls.ta1 = User.objects.create_user(email="ta1@example.test", first_name="Grace", is_staff=True)
+        cls.ta2 = User.objects.create_user(email="ta2@example.test", first_name="Alan", is_staff=True)
+        cls.student = User.objects.create_user(email="student@example.test")
         for user, role in ((cls.instructor, "Instructor"), (cls.ta1, "TA"), (cls.ta2, "TA"), (cls.student, "Student")):
             group, _ = Group.objects.get_or_create(name=role)
             user.groups.add(group)
@@ -65,7 +65,7 @@ class CourseWorkflowTests(TestCase):
         return response
 
     def test_create_form_lists_only_accounts_with_required_roles(self):
-        inactive = get_user_model().objects.create_user(username="inactive", is_active=False)
+        inactive = get_user_model().objects.create_user(email="inactive@example.test", is_active=False)
         inactive.groups.add(Group.objects.get(name="Instructor"))
         response = self.client.get(self.create_url)
         self.assertEqual(response.status_code, 200)
@@ -149,9 +149,9 @@ class CourseWorkflowTests(TestCase):
         self.assertContains(self.assert_rejected(data), "different people")
 
     def test_missing_inactive_and_wrong_role_staff_are_rejected(self):
-        inactive = get_user_model().objects.create_user(username="inactive-ta", is_active=False)
+        inactive = get_user_model().objects.create_user(email="inactive-ta@example.test", is_active=False)
         inactive.groups.add(Group.objects.get(name="TA"))
-        deleted = get_user_model().objects.create_user(username="deleted")
+        deleted = get_user_model().objects.create_user(email="deleted@example.test")
         deleted_id = deleted.pk
         deleted.delete()
         for field, value in (("instructor", self.ta1.pk), ("ta1", self.student.pk), ("ta2", inactive.pk), ("ta1", deleted_id), ("ta2", "invalid")):
@@ -254,27 +254,6 @@ class CourseWorkflowTests(TestCase):
         with patch.object(Availability, "save", side_effect=IntegrityError("Simulated constraint failure")), self.assertLogs("OfficeHourSchedulingApp.views", level="ERROR"):
             self.assertContains(self.assert_rejected(self.payload()), "could not be created")
 
-    def test_service_rechecks_staff_deleted_or_role_changed_after_validation(self):
-        for change in ("role", "delete"):
-            with self.subTest(change=change):
-                user = get_user_model().objects.create_user(username=f"stale-{change}")
-                user.groups.add(Group.objects.get(name="TA"))
-                data = self.payload()
-                data["ta2"] = str(user.pk)
-                form = CourseForm(data)
-                self.assertTrue(form.is_valid())
-                stale_user = form.cleaned_data["ta2"]
-                if change == "role":
-                    user.groups.clear()
-                else:
-                    get_user_model().objects.filter(pk=user.pk).delete()
-                ranges = [{"date": date(2026, 11, 23), "start_time": time(10), "end_time": time(11), "location": "EMS"}]
-                with self.assertRaises(ValidationError):
-                    services.create_course(course_number="CS361", course_name="Software", staff=[(self.instructor, "Instructor", ranges), (self.ta1, "TA", ranges), (stale_user, "TA", ranges)])
-                self.assertFalse(Course.objects.exists())
-                self.assertFalse(StaffAssignment.objects.exists())
-                self.assertFalse(Availability.objects.exists())
-
     def test_delete_get_shows_confirmation_without_deleting(self):
         course = self.create()
         self.related_fixture(course)
@@ -295,24 +274,27 @@ class CourseWorkflowTests(TestCase):
     def test_delete_removes_dependencies_preserves_accounts_and_other_course_and_search(self):
         target = self.create()
         other = self.create("CS362")
-        target_related = self.related_fixture(target)
-        other_related = self.related_fixture(other)
-        users_before = list(get_user_model().objects.order_by("pk").values())
-        other_assignments = list(other.staff_assignments.values_list("pk", flat=True))
-        other_availability = list(Availability.objects.filter(assignment__course=other).values_list("pk", flat=True))
+        enrollment, office_hour, reservation = self.related_fixture(target)
+        self.related_fixture(other)
+        removed_ids = {
+            "Course": {target.pk},
+            "StaffAssignment": set(target.staff_assignments.values_list("pk", flat=True)),
+            "Availability": set(
+                Availability.objects.filter(assignment__course=target).values_list("pk", flat=True)
+            ),
+            "Enrollment": {enrollment.pk},
+            "OfficeHour": {office_hour.pk},
+            "Reservation": {reservation.pk},
+        }
+        before = self.record_snapshot()
         response = self.client.post(reverse("courses:delete", args=[target.pk]), {"confirm": "yes"}, follow=True)
         self.assertRedirects(response, self.list_url)
         self.assertContains(response, "was deleted successfully")
-        self.assertFalse(Course.objects.filter(pk=target.pk).exists())
-        self.assertFalse(StaffAssignment.objects.filter(course_id=target.pk).exists())
-        self.assertFalse(Availability.objects.filter(assignment__course_id=target.pk).exists())
-        for record in target_related:
-            self.assertFalse(type(record).objects.filter(pk=record.pk).exists())
-        for record in other_related:
-            record.refresh_from_db()
-        self.assertEqual(list(other.staff_assignments.values_list("pk", flat=True)), other_assignments)
-        self.assertEqual(list(Availability.objects.filter(assignment__course=other).values_list("pk", flat=True)), other_availability)
-        self.assertEqual(list(get_user_model().objects.order_by("pk").values()), users_before)
+        expected = {
+            model: [row for row in rows if row["id"] not in removed_ids.get(model, ())]
+            for model, rows in before.items()
+        }
+        self.assertEqual(self.record_snapshot(), expected)
         self.assertContains(response, "CS362")
         self.assertNotContains(self.client.get(self.list_url, {"q": "CS361"}), "Software Engineering")
 
@@ -384,18 +366,18 @@ class CourseWorkflowTests(TestCase):
     def test_non_admin_roles_and_staff_flag_alone_cannot_get_or_post(self):
         course = self.create()
         self.related_fixture(course)
-        plain_staff = get_user_model().objects.create_user(username="plain-staff", is_staff=True)
+        plain_staff = get_user_model().objects.create_user(email="plain-staff@example.test", is_staff=True)
         for user in (self.instructor, self.ta1, self.student, plain_staff):
             self.client.force_login(user)
             before = self.record_snapshot()
             for url in (self.create_url, self.list_url, reverse("courses:detail", args=[course.pk]), reverse("courses:delete", args=[course.pk])):
                 for method in (self.client.get, self.client.post):
-                    with self.subTest(user=user.username, url=url, method=method.__name__):
+                    with self.subTest(user=user.email, url=url, method=method.__name__):
                         self.assertEqual(method(url, self.payload() | {"confirm": "yes"}).status_code, 403)
             self.assertEqual(self.record_snapshot(), before)
 
     def test_active_administrator_group_can_create_and_delete_without_superuser_flag(self):
-        admin = get_user_model().objects.create_user(username="group-admin")
+        admin = get_user_model().objects.create_user(email="group-admin@example.test")
         admin.groups.add(Group.objects.get(name="Administrator"))
         self.client.force_login(admin)
         course = self.create()
@@ -418,6 +400,29 @@ class CourseWorkflowTests(TestCase):
             self.assertContains(response, "Software Engineering")
             self.assertNotContains(response, "Calculus")
         self.assertContains(self.client.get(self.list_url), "Calculus")
+
+    def test_admin_can_sign_in_and_confirm_deletion_with_csrf(self):
+        course = self.create()
+        browser = Client(enforce_csrf_checks=True)
+        delete_url = reverse("courses:delete", args=[course.pk])
+        login_url = reverse("login")
+        browser.get(login_url, {"next": delete_url})
+        response = browser.post(login_url, {
+            "username": self.admin.email,
+            "password": "test-admin-password",
+            "next": delete_url,
+            "csrfmiddlewaretoken": browser.cookies["csrftoken"].value,
+        })
+        self.assertRedirects(response, delete_url)
+        self.assertTrue(Course.objects.filter(pk=course.pk).exists())
+        response = browser.get(delete_url)
+        self.assertContains(response, "Delete course permanently")
+        response = browser.post(delete_url, {
+            "confirm": "yes",
+            "csrfmiddlewaretoken": browser.cookies["csrftoken"].value,
+        })
+        self.assertRedirects(response, self.list_url)
+        self.assertFalse(Course.objects.filter(pk=course.pk).exists())
 
     def test_unsupported_delete_methods_cannot_mutate(self):
         course = self.create()
