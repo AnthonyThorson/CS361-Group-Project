@@ -37,22 +37,10 @@ def login_view(request):
 
             login(request, user)
 
-            # Login is also reached from a protected URL through ?next=.
-            # Always route an authenticated account to its own role dashboard.
-            # This prevents a user from being sent to a dashboard for a wrong role.
-            next_url = request.POST.get("next")
-            if next_url:
-                # Only internal dashboard URLs are eligible for next handling.
-                allowed_dashboards = {
-                    "admin": "admin_dashboard",
-                    "lecturer": "lecturer_dashboard",
-                    "ta": "ta_dashboard",
-                    "student": "student_dashboard",
-                }
-                expected_url_name = allowed_dashboards.get(user.role)
-                if expected_url_name:
-                    return redirect(expected_url_name)
-
+            # If login was requested for another role's dashboard, route the
+            # authenticated account to its own dashboard instead.
+            if request.POST.get("next"):
+                return redirect(dashboard_url)
             return redirect(dashboard_url)
 
         messages.error(request, "Please fix the errors below.")
@@ -82,9 +70,7 @@ def logout_view(request):
 
 def _role_dashboard_or_login(request, role: str):
     """Treat wrong-role and anonymous dashboard access as unauthenticated."""
-    if not request.user.is_authenticated:
-        return redirect(f"/login/?next={request.path}")
-    if not user_has_role(request.user, role):
+    if not request.user.is_authenticated or not user_has_role(request.user, role):
         return redirect(f"/login/?next={request.path}")
     return None
 
@@ -119,3 +105,10 @@ def student_dashboard(request):
     if denied:
         return denied
     return render(request, "accounts/dashboard_student.html", {"role": "Student"})
+
+
+@never_cache
+@login_required(login_url="login")
+def protected_view_example(request):
+    """Protected sample endpoint used to verify login and no-cache behavior."""
+    return render(request, "accounts/protected_page.html", {"user": request.user})

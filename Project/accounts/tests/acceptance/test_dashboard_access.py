@@ -24,6 +24,12 @@ class DashboardAuthorizationAcceptanceTests(TestCase):
             "ta": "ta_dashboard",
             "student": "student_dashboard",
         }
+        cls.dashboard_titles = {
+            "admin": "Admin Dashboard",
+            "lecturer": "Lecturer Dashboard",
+            "ta": "TA Dashboard",
+            "student": "Student Dashboard",
+        }
 
     def test_each_role_can_open_only_its_own_dashboard(self):
         for role, user in self.users.items():
@@ -33,7 +39,7 @@ class DashboardAuthorizationAcceptanceTests(TestCase):
                     response = self.client.get(reverse(url_name))
                     if role == dashboard_role:
                         self.assertEqual(response.status_code, 200)
-                        self.assertContains(response, f"{role.title()} Dashboard")
+                        self.assertContains(response, self.dashboard_titles[role])
                     else:
                         self.assertRedirects(
                             response,
