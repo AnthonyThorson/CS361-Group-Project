@@ -28,7 +28,7 @@ flowchart TD
     X -->|Cancel| D
 ```
 
-Guests are directed to login. An authenticated user must be an active superuser or a member of the Administrator group to use these pages.
+Guests are directed to the existing login. An active user with the Admin role can open the feature from the admin dashboard. An active superuser also has course access when signed in.
 
 ## Responsibilities and data
 

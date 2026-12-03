@@ -1,6 +1,6 @@
 # Course management low-level design
 
-This design describes the Create Course and Delete Course workflows in the Django project. The code lives in [OfficeHourSchedulingApp](../../OfficeHoursScheduling/OfficeHourSchedulingApp).
+This design describes Create Course and Delete Course in the active Django project. The code lives in [ProjectApp](../../Project/ProjectApp).
 
 ## Routes and classes
 
@@ -11,7 +11,7 @@ This design describes the Create Course and Delete Course workflows in the Djang
 | GET `/courses/<pk>/` · `courses:detail` | `CourseDetailView` | `courses/detail.html`. Loads the course, staff accounts, and availability. |
 | GET/POST `/courses/<pk>/delete/` · `courses:delete` | `CourseDeleteView` | `courses/delete.html`. Displays course number, name, and deletion warning. POST requires a CSRF token and `confirm=yes` to delete. |
 
-`AdministratorRequiredMixin` uses `LoginRequiredMixin` and `is_administrator(user)`. Anonymous requests redirect to login with a return URL. Authenticated users without administrator privileges receive HTTP 403. The staff flag by itself does not grant access.
+`AdministratorRequiredMixin` uses `LoginRequiredMixin` and `is_administrator(user)`. Anonymous requests redirect to the existing login with a return URL. After login, the accounts app routes by role. Administrators can open **Manage courses** on their dashboard. Active administrators and signed-in superusers have access. Other authenticated users receive HTTP 403.
 
 ## Database classes
 
@@ -25,7 +25,7 @@ Each model has a Django-managed primary key. The columns below show the fields r
 | `Enrollment` | `course_id`, `student_id` | One row per course and student. |
 | `OfficeHour` | `assignment_id`, `location`, `date`, `start_time`, `end_time`, `status` | Existing scheduled or canceled office hour. Course deletion removes both statuses. |
 | `Reservation` | `office_hour_id`, `student_id`, `status` | One row per office hour and student. Course deletion removes both active and canceled reservations. |
-| `Accounts.AccountUser` | Account ID, email, active flag, group memberships | Django's configured account model. Assignments, enrollments, and reservations reference existing account IDs. |
+| `accounts.User` | Account ID, email, active flag, `role` | Django's configured account model. Assignments, enrollments, and reservations reference existing account IDs. The Instructor assignment maps to `lecturer`, and the TA assignment maps to `ta`. |
 
 ```mermaid
 flowchart TD
@@ -46,10 +46,10 @@ This diagram follows cascade direction from the record being removed to its depe
 
 ## Create Course
 
-1. GET renders a blank `CourseForm` and one availability formset for each of `instructor`, `ta1`, and `ta2`. The staff dropdowns are filtered to active accounts in the required group.
+1. GET renders a blank `CourseForm` and one availability formset for each of `instructor`, `ta1`, and `ta2`. The dropdowns show active accounts with the matching role.
 2. `CourseForm` validates the required number and name, lengths, number uniqueness, staff eligibility, and distinct IDs. Each `AvailabilityForm` parses its calendar date and times and validates the location and the time order. Each formset requires at least one remaining complete range and allows up to 50 rows. Rows marked for deletion are skipped. Adding a row and canceling leave the stored records untouched.
 3. When all four forms or formsets validate, the view calls `services.create_course(course_number=…, course_name=…, staff=…)`. Each staff tuple contains the account, role, and the list of cleaned availability ranges.
-4. Inside one transaction, the service checks the number of assignments and distinct IDs, reloads the selected accounts, and rechecks activity and group membership. It saves the course, each assignment, and the availability rows for that assignment.
+4. Inside one transaction, the service checks the number of assignments and distinct IDs, reloads the selected accounts, and rechecks activity and role. It saves the course, each assignment, and the availability rows for that assignment.
 5. On success, the view posts a confirmation and redirects to Course Details. For invalid input, stale staff, a duplicate course number, or a database error, it renders the bound form again with field or form errors. The database uniqueness constraint also protects the number when two submissions compete. A failure within the service rolls back all writes.
 
 ## Delete Course
@@ -63,4 +63,4 @@ The course workflow uses Django's transaction boundaries and database constraint
 
 ## Verification
 
-The [acceptance suite](../../OfficeHoursScheduling/OfficeHourSchedulingApp/tests/test_course_acceptance.py) exercises both workflows through Django's test client. The [unit suite](../../OfficeHoursScheduling/OfficeHourSchedulingApp/tests/test_course_units.py) calls form, model, authorization, and service code directly. The validation-only tests run without a database. The service tests use Django's test database to check persistence and rollback.
+The [acceptance suite](../../Project/ProjectApp/tests/acceptance/test_course_acceptance.py) exercises both workflows through Django's test client. The [unit suite](../../Project/ProjectApp/tests/unit/test_course_units.py) calls form, model, authorization, and service code directly. The validation-only tests run without a database. The service tests use Django's test database to check persistence and rollback.

@@ -1,6 +1,6 @@
 # Course management acceptance tests
 
-The scenarios below correspond to the Create Course and Delete Course stories. The [executable acceptance tests](../../OfficeHoursScheduling/OfficeHourSchedulingApp/tests/test_course_acceptance.py) use Django's test client and check responses and persisted records.
+The scenarios below correspond to the Create Course and Delete Course stories. The [executable acceptance tests](../../Project/ProjectApp/tests/acceptance/test_course_acceptance.py) use Django's test client and check responses and persisted records.
 
 ## Create Course
 
@@ -13,7 +13,7 @@ For these scenarios, an administrator is signed in unless stated otherwise. A va
 | A required number or name is empty or only whitespace. | The form marks the missing field, retains other entries, and creates nothing. | `test_required_text_fields_reject_blank_and_whitespace_and_retain_other_values` |
 | The course number is longer than 20 characters or the name is longer than 120. | The form shows the applicable field limit. Values at the limits are accepted. | `test_overlength_fields_report_limits`, `test_exact_length_limits_and_trimmed_input_succeed` |
 | Any of the three staff selections is missing. | The form identifies the missing position and explains the required staff count. | `test_each_staff_position_is_required` |
-| The same account is selected twice, even through two different roles. | The form explains that all three people must differ. No course is saved. | `test_duplicate_ta_and_dual_role_person_are_rejected` |
+| The same TA account is selected for both TA positions. | The form explains that all three people must differ. No course is saved. | `test_duplicate_ta_is_rejected` |
 | The selected account is missing, inactive, or ineligible for that role. | The affected staff field shows an error. No course is saved. | `test_missing_inactive_and_wrong_role_staff_are_rejected` |
 | Any staff member has no remaining range. | The form identifies which staff member needs availability. | `test_availability_required_for_each_person`, `test_deleted_ranges_are_not_saved_but_cannot_remove_all_availability` |
 | A range is incomplete, contains an invalid date, time, or location, or ends at or before its start. | The form marks the relevant range field and retains the course details. | `test_missing_and_invalid_availability_fields_are_identified` |
@@ -39,9 +39,9 @@ For these scenarios, an administrator is signed in unless stated otherwise. A va
 | An authenticated non-admin sends a GET or POST. | The app denies access and no records change. | `test_non_admin_roles_and_staff_flag_alone_cannot_get_or_post` |
 | A signed-in administrator submits without a CSRF token. | Django rejects the request. A valid token allows a confirmed deletion to proceed. | `test_csrf_required_for_create_and_delete`, `test_admin_can_sign_in_and_confirm_deletion_with_csrf` |
 
-Run from `OfficeHoursScheduling/`:
+Run from `Project/`:
 
 ```sh
-python manage.py test OfficeHourSchedulingApp.tests.test_course_acceptance
-python manage.py test OfficeHourSchedulingApp.tests.test_course_units
+python manage.py test ProjectApp.tests.acceptance
+python manage.py test ProjectApp.tests.unit
 ```

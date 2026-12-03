@@ -9,31 +9,44 @@ python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1
 # macOS/Linux: source .venv/bin/activate
 python -m pip install -r requirements.txt
-cd OfficeHoursScheduling
+cd Project
 python manage.py migrate
 python manage.py createsuperuser
 python manage.py runserver
 ```
 
-Open `http://127.0.0.1:8000/courses/` and log in with the superuser's email
-and password. Django's standard login is provided at `/login/` until the team's
-account/login stories are implemented. `/admin/` remains available for account
-management.
-
-Set `DJANGO_SECRET_KEY` to a private, stable value for a shared deployment.
-Development generates a temporary key when it is unset, so sessions reset on
-server restart. The repository's previous hard-coded development key has been
-removed from settings.
+Open `http://127.0.0.1:8000/login/` and sign in with an administrator account.
+Choose **Manage courses** on the admin dashboard to open the course list.
 
 ## Accounts and roles
 
-Migrations create the `Administrator`, `Instructor`, `TA`, and `Student` groups.
-In Django admin, create the existing staff accounts and assign the relevant
-group before creating a course. A superuser or an active user in
-`Administrator` can manage courses. `is_staff` alone does not grant this access:
-instructors and TAs may be staff without being administrators. An account must
-be active and in the exact `Instructor` or `TA` group to fill that position.
-Staff assignments reference the configured `Accounts.AccountUser` model.
+Course management uses the role on the existing `accounts.User` record. An
+active account with the `admin` role can manage courses. An active superuser
+can also access course pages when signed in. The course form offers active
+accounts with the `lecturer` role for Instructor and the `ta` role for TA.
+Create the staff accounts before creating a course.
+
+For a local administrator, use the same email address for **Username** and
+**Email address** in `createsuperuser`. Give that account the `admin` role for
+the project's login flow, replacing the example email:
+
+```sh
+python manage.py shell -c "from accounts.models import User; User.objects.filter(username='admin@example.test').update(role=User.Role.ADMIN)"
+```
+
+For local staff fixtures, create one account with `lecturer` and two with `ta`.
+For example, from `python manage.py shell`:
+
+```python
+from accounts.models import User
+
+for address, role in (
+    ("lecturer@example.test", User.Role.LECTURER),
+    ("ta1@example.test", User.Role.TA),
+    ("ta2@example.test", User.Role.TA),
+):
+    User.objects.get_or_create(username=address, defaults={"email": address, "role": role})
+```
 
 ## Course workflows
 
@@ -49,10 +62,6 @@ Staff assignments reference the configured `Accounts.AccountUser` model.
 - `/courses/<id>/delete/`: confirmation with the number/name and a permanent
   deletion warning. GET never deletes; POST requires `confirm=yes` and CSRF.
   Cancel returns to the detail page. Creation Cancel returns to the course list.
-- `/courses/office-hours/`: upcoming office hours for the signed-in user's
-  assigned staff or enrolled student courses. Staff can cancel their own
-  upcoming hours; enrolled students see canceled status and reservations are
-  retained as canceled.
 
 Creation and deletion are transactional. Validation and database failures keep
 the submitted form available and roll back partial changes. Creation rechecks
@@ -61,26 +70,27 @@ staff accounts/roles before saving. Course deletion cascades through
 Reservation`, and removes the course's `Enrollment` records. All account rows
 and other courses' records remain. `Enrollment` makes new courses available
 for the team's future student-assignment workflow. Office-hour/reservation
-models support course deletion and office-hour cancellation; booking and
-reservation-creation UI are outside this story.
+models support course deletion. The earlier office-hour listing and
+cancellation code remains in the legacy `OfficeHoursScheduling/` folder.
 
 The [high-level design](design/course-management/high-level-design.md) covers the
-course pages and their responsibilities. The [low-level design](design/course-management/low-level-design.md)
+course pages and responsibilities. The [low-level design](design/course-management/low-level-design.md)
 describes the routes, models, validation, and transactions. The
 [acceptance criteria](design/course-management/acceptance-criteria.md)
-map the stories to the executable tests.
+map the stories to their executable tests.
 
 ## Verify
 
-From `OfficeHoursScheduling/`:
+From `Project/`:
 
 ```sh
 python manage.py check
-python manage.py makemigrations --check --dry-run
-python manage.py test OfficeHourSchedulingApp.tests.test_course_acceptance
-python manage.py test OfficeHourSchedulingApp.tests.test_course_units
+python manage.py makemigrations ProjectApp --check --dry-run
+python manage.py test ProjectApp.tests.acceptance ProjectApp.tests.unit
+python manage.py test accounts.tests
 ```
 
-The acceptance tests cover the create and delete workflows through HTTP.
-The unit tests exercise validation, roles, and service functions directly.
-Run `python manage.py test OfficeHourSchedulingApp` for the entire app suite.
+The tests cover successful creation, duplicate/blank/overlength information,
+staff counts/roles/distinctness, availability validation and multiple ranges,
+permissions, CSRF, cancellations, missing courses, account/other-course
+preservation, and rollback when a write or cascade fails.
