@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Admin Dashboard</title>
+  </head>
+  <body>
+    <main>
+      <h1>Admin Dashboard</h1>
+      <p>You are signed in.</p>
+      {% if user.is_active and user.role == "admin" %}
+        <p><a href="{% url 'courses:list' %}">Manage courses</a></p>
+        <p><a href="{% url 'create_staff_account' %}">Create Staff Account</a></p>
+      {% endif %}
+      <form method="post" action="{% url 'logout' %}">
+        {% csrf_token %}
+        <button type="submit">Log out</button>
+      </form>
+    </main>
+  </body>
+</html>

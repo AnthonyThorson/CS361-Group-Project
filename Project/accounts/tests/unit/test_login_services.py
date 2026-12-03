@@ -49,7 +49,6 @@ class DashboardUrlNameTests(SimpleTestCase):
         invalid_user = type(
             "UserStub", (), {"role": "unknown", "has_valid_role": lambda self: False}
         )()
-
         with self.assertRaises(ValueError):
             get_dashboard_url_name(invalid_user)
         with self.assertRaises(ValueError):
