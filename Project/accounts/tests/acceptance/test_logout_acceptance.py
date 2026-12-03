@@ -1,4 +1,4 @@
-"""Client-level acceptance scenarios for PB-02 logout."""
+"""Client-level logout acceptance scenarios for PB-02."""
 
 from unittest.mock import patch
 
@@ -35,7 +35,13 @@ class LogoutAcceptanceTests(TestCase):
 
         self.assertRedirects(response, reverse("login"))
         self.assertNotIn("_auth_user_id", self.client.session)
-        self.assertEqual(self.client.get(reverse("student_dashboard")).status_code, 302)
+
+        protected_response = self.client.get(reverse("student_dashboard"))
+        self.assertRedirects(
+            protected_response,
+            f"{reverse('login')}?next={reverse('student_dashboard')}",
+            fetch_redirect_response=False,
+        )
 
     def test_logout_requires_post(self):
         self.client.force_login(self.user)
@@ -88,6 +94,7 @@ class LogoutAcceptanceTests(TestCase):
         login_page = browser.get(reverse("login"))
         csrf_token = login_page.cookies["csrftoken"].value
         browser.force_login(self.user)
+
         protected_response = browser.get(reverse("protected_view_example"))
         self.assertIn("no-store", protected_response["Cache-Control"])
 
@@ -99,4 +106,7 @@ class LogoutAcceptanceTests(TestCase):
 
         self.assertRedirects(response, reverse("login"))
         self.assertNotIn("_auth_user_id", browser.session)
-        self.assertEqual(browser.get(reverse("protected_view_example")).status_code, 302)
+
+        after_logout = browser.get(reverse("protected_view_example"))
+        self.assertEqual(after_logout.status_code, 302)
+        self.assertIn(reverse("login"), after_logout.url)

@@ -33,10 +33,24 @@ class DashboardAuthorizationAcceptanceTests(TestCase):
                     response = self.client.get(reverse(url_name))
                     if role == dashboard_role:
                         self.assertEqual(response.status_code, 200)
-                        self.assertContains(response, f"{user.get_role_display() if hasattr(user, 'get_role_display') else role.title()} Dashboard")
+                        self.assertContains(response, f"{role.title()} Dashboard")
                     else:
-                        self.assertEqual(response.status_code, 403)
+                        self.assertRedirects(
+                            response,
+                            f"{reverse('login')}?next={reverse(url_name)}",
+                            fetch_redirect_response=False,
+                        )
             self.client.logout()
+
+    def test_wrong_role_dashboard_does_not_expose_a_403_or_dashboard_content(self):
+        lecturer = self.users["lecturer"]
+        self.client.force_login(lecturer)
+
+        for url_name in ("admin_dashboard", "ta_dashboard", "student_dashboard"):
+            response = self.client.get(reverse(url_name))
+            self.assertEqual(response.status_code, 302)
+            self.assertNotEqual(response.status_code, 403)
+            self.assertIn(reverse("login"), response.url)
 
     def test_successful_login_redirects_to_the_role_dashboard(self):
         for role, user in self.users.items():
@@ -47,6 +61,20 @@ class DashboardAuthorizationAcceptanceTests(TestCase):
                 )
                 self.assertRedirects(response, reverse(self.dashboard_names[role]))
                 self.client.logout()
+
+    def test_login_routes_user_to_their_role_when_next_is_a_wrong_dashboard(self):
+        student = self.users["student"]
+
+        response = self.client.post(
+            reverse("login"),
+            {
+                "email": student.email,
+                "password": "Safe-password-123",
+                "next": reverse("admin_dashboard"),
+            },
+        )
+
+        self.assertRedirects(response, reverse("student_dashboard"))
 
     def test_logout_redirect_is_exact_login_url_without_dashboard_next_parameter(self):
         self.client.force_login(self.users["admin"])
@@ -63,7 +91,8 @@ class DashboardAuthorizationAcceptanceTests(TestCase):
 
         response = self.client.get(reverse("admin_dashboard"))
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.url, f"{reverse('login')}?next={reverse('admin_dashboard')}")
-        login_response = self.client.get(response.url)
-        self.assertEqual(login_response.status_code, 200)
+        self.assertRedirects(
+            response,
+            f"{reverse('login')}?next={reverse('admin_dashboard')}",
+            fetch_redirect_response=False,
+        )
