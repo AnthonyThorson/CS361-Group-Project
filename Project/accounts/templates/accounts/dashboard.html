@@ -8,6 +8,9 @@
     <main>
       <h1>{{ role }} Dashboard</h1>
       <p>You are signed in.</p>
+      {% if role == "Admin" and user.is_authenticated and user.is_active and user.role == "admin" %}
+        <p><a href="{% url 'courses:list' %}">Manage courses</a></p>
+      {% endif %}
     </main>
   </body>
 </html>
