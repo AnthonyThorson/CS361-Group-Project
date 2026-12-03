@@ -1,6 +1,31 @@
-from django.test import SimpleTestCase
+from unittest.mock import patch
 
-from accounts.services import get_dashboard_url_name
+from django.test import RequestFactory, SimpleTestCase
+
+from accounts.services import authenticate_user, get_dashboard_url_name
+
+
+class AuthenticateUserTests(SimpleTestCase):
+    def setUp(self):
+        self.request = RequestFactory().post("/login/")
+
+    @patch("accounts.services.authenticate")
+    def test_valid_credentials_return_success_and_user(self, authenticate):
+        user = object()
+        authenticate.return_value = user
+
+        result = authenticate_user(self.request, "person@example.com", "secret")
+
+        self.assertEqual(result, {"status": "success", "user": user})
+        authenticate.assert_called_once_with(
+            self.request, username="person@example.com", password="secret"
+        )
+
+    @patch("accounts.services.authenticate", return_value=None)
+    def test_invalid_credentials_return_invalid_credentials(self, authenticate):
+        result = authenticate_user(self.request, "person@example.com", "wrong")
+
+        self.assertEqual(result, {"status": "invalid_credentials", "user": None})
 
 
 class DashboardUrlNameTests(SimpleTestCase):
@@ -24,7 +49,6 @@ class DashboardUrlNameTests(SimpleTestCase):
         invalid_user = type(
             "UserStub", (), {"role": "unknown", "has_valid_role": lambda self: False}
         )()
-
         with self.assertRaises(ValueError):
             get_dashboard_url_name(invalid_user)
         with self.assertRaises(ValueError):
