@@ -1,3 +1,4 @@
+
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
@@ -10,6 +11,10 @@ from django.views.decorators.http import require_POST
 
 from .forms import CreateStaffAccountForm, EmailLoginForm
 from .services import authenticate_user, end_user_session, get_dashboard_url_name, user_has_role
+
+
+User = get_user_model()
+from .services import authenticate_user, get_dashboard_url_name
 
 
 User = get_user_model()
@@ -113,6 +118,7 @@ def student_dashboard(request):
 def protected_view_example(request):
     """Protected sample endpoint used to verify login and no-cache behavior."""
     return render(request, "accounts/protected_page.html", {"user": request.user})
+    return render(request, "accounts/dashboard.html", {"role": "Student"})
 
 
 @login_required
@@ -123,6 +129,16 @@ def create_staff_account(request):
 
     if request.method == "POST":
         form = CreateStaffAccountForm(request.POST)
+
+    # Only superusers can create staff accounts.
+    if not request.user.is_superuser:
+        return HttpResponseForbidden(
+            "You are not authorized to create staff accounts."
+        )
+
+    if request.method == "POST":
+        form = CreateStaffAccountForm(request.POST)
+
         if form.is_valid():
             name = form.cleaned_data["name"]
             email = form.cleaned_data["email"]
@@ -138,6 +154,7 @@ def create_staff_account(request):
             try:
                 with transaction.atomic():
                     group, _ = Group.objects.get_or_create(name=group_name)
+
                     user = User.objects.create_user(
                         username=email,
                         email=email,
@@ -145,6 +162,7 @@ def create_staff_account(request):
                         role=user_role,
                         is_staff=True,
                     )
+
                     user.set_unusable_password()
                     user.save()
                     user.groups.add(group)
@@ -159,3 +177,26 @@ def create_staff_account(request):
         form = CreateStaffAccountForm()
 
     return render(request, "accounts/staff/create_staff_account.html", {"form": form})
+                messages.success(
+                    request,
+                    f"{group_name} account created successfully.",
+                )
+                return redirect("admin_dashboard")
+
+            except Exception:
+                messages.error(
+                    request,
+                    "Account creation failed. Please try again.",
+                )
+
+        else:
+            messages.error(request, "Please correct the errors below.")
+
+    else:
+        form = CreateStaffAccountForm()
+
+    return render(
+        request,
+        "accounts/staff/create_staff_account.html",
+        {"form": form},
+    )
