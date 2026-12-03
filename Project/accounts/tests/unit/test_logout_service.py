@@ -1,8 +1,8 @@
 """Direct tests of the logout session service; no HTTP client used."""
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.sessions.backends.base import SessionBase
 from django.contrib.sessions.exceptions import SessionInterrupted
@@ -20,9 +20,9 @@ class EndUserSessionTests(SimpleTestCase):
 
     @patch("accounts.services.auth_logout")
     def test_returns_true_when_logout_leaves_user_unauthenticated(self, auth_logout):
-        user = get_user_model()(username="logout-user")
-        user.is_authenticated = True
-        self.request.user = user
+        # Django's AbstractBaseUser.is_authenticated is a read-only property.
+        # Use a small stub so the test can represent pre-logout authenticated state.
+        self.request.user = SimpleNamespace(is_authenticated=True)
 
         def clear_user(request):
             request.user = AnonymousUser()
@@ -37,9 +37,7 @@ class EndUserSessionTests(SimpleTestCase):
 
     @patch("accounts.services.auth_logout")
     def test_returns_false_if_logout_did_not_clear_authenticated_user(self, auth_logout):
-        user = get_user_model()(username="still-authenticated")
-        user.is_authenticated = True
-        self.request.user = user
+        self.request.user = SimpleNamespace(is_authenticated=True)
 
         result = end_user_session(self.request)
 
