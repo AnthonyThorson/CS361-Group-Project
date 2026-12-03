@@ -1,6 +1,6 @@
 import logging
 
-from django.contrib.auth import authenticate
+from django.contrib.auth import authenticate, logout as auth_logout
 from django.db import DatabaseError
 
 logger = logging.getLogger(__name__)
@@ -13,8 +13,8 @@ def authenticate_user(request, email: str, password: str):
         if user is not None:
             return {"status": "success", "user": user}
         return {"status": "invalid_credentials", "user": None}
-    except (DatabaseError, Exception) as error:
-        logger.exception("Authentication service failed: %s", error)
+    except Exception:
+        logger.exception("Authentication service failed")
         return {"status": "service_error", "user": None}
 
 
@@ -33,3 +33,15 @@ def get_dashboard_url_name(user) -> str:
         return role_routes[user.role]
     except (AttributeError, KeyError) as error:
         raise ValueError("Invalid or missing user role.") from error
+
+
+def end_user_session(request) -> bool:
+    """End the Django-authenticated session, returning false on failure."""
+    try:
+        auth_logout(request)
+        user = getattr(request, "user", None)
+        return user is None or not user.is_authenticated
+    except Exception:
+        # Do not expose exception details to the browser; retain them in server logs.
+        logger.exception("Unable to end authenticated session")
+        return False
