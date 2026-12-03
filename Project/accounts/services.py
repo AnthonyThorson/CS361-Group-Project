@@ -1,7 +1,6 @@
 import logging
 
 from django.contrib.auth import authenticate, logout as auth_logout
-from django.db import DatabaseError
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +19,7 @@ def authenticate_user(request, email: str, password: str):
 
 def get_dashboard_url_name(user) -> str:
     """Map a valid account role to its dashboard URL name."""
-    if user is None or not hasattr(user, "has_valid_role") or not user.has_valid_role():
+    if user is None or not getattr(user, "has_valid_role", lambda: False)():
         raise ValueError("Invalid or missing user role.")
 
     role_routes = {
@@ -35,6 +34,17 @@ def get_dashboard_url_name(user) -> str:
         raise ValueError("Invalid or missing user role.") from error
 
 
+def user_has_role(user, role: str) -> bool:
+    """Return True only for an authenticated, active user with the exact role."""
+    if user is None:
+        return False
+
+    is_authenticated = getattr(user, "is_authenticated", False)
+    is_active = getattr(user, "is_active", True)
+    user_role = getattr(user, "role", None)
+    return bool(is_authenticated and is_active and user_role == role)
+
+
 def end_user_session(request) -> bool:
     """End the Django-authenticated session, returning false on failure."""
     try:
@@ -42,6 +52,5 @@ def end_user_session(request) -> bool:
         user = getattr(request, "user", None)
         return user is None or not user.is_authenticated
     except Exception:
-        # Do not expose exception details to the browser; retain them in server logs.
         logger.exception("Unable to end authenticated session")
         return False
