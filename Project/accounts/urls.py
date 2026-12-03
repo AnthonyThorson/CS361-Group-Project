@@ -1,7 +1,9 @@
+
 from django.urls import path
 
 from .views import (
     admin_dashboard,
+    create_staff_account,
     lecturer_dashboard,
     login_view,
     student_dashboard,
@@ -14,4 +16,5 @@ urlpatterns = [
     path("dashboard/lecturer/", lecturer_dashboard, name="lecturer_dashboard"),
     path("dashboard/ta/", ta_dashboard, name="ta_dashboard"),
     path("dashboard/student/", student_dashboard, name="student_dashboard"),
+    path("staff/create/", create_staff_account, name="create_staff_account"),
 ]
