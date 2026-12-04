@@ -3,7 +3,6 @@ from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import Group
 from django.db import transaction
-from django.http import HttpResponseForbidden
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
@@ -120,8 +119,11 @@ def create_staff_account(request):
     """Allow administrators to create Instructor and TA accounts."""
     # Only superusers can create staff accounts.
     if not request.user.is_superuser:
-        return HttpResponseForbidden(
-            "You are not authorized to create staff accounts."
+        return render(
+            request,
+            "403.html",
+            {"permission_message": "You are not authorized to create staff accounts."},
+            status=403,
         )
 
     if request.method == "POST":
